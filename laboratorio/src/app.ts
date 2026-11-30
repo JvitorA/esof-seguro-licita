@@ -4,7 +4,7 @@ import cookie from '@fastify/cookie';
 import formbody from '@fastify/formbody';
 import { readFileSync } from 'node:fs';
 import { Store, SESSION_TTL_SECONDS } from './database.js';
-import { canEditProposal, canReadProposal, visibleProposals } from './policy.js';
+import { proposalPolicy, visibleProposals } from './policy.js';
 import type { LabMode, Proposal, Session, Tender } from './types.js';
 import { auditView, errorView, homeView, loginView, proposalForm, proposalsView, proposalView, tendersView, tenderView } from './views.js';
 import type { ViewContext } from './views.js';
@@ -19,6 +19,7 @@ export async function buildApp(options: AppOptions) {
   const { mode } = options;
   if (mode !== 'vulneravel' && mode !== 'corrigido') throw new Error('Modo de laboratório inválido.');
   const store = new Store(options.dbPath);
+  const policy = proposalPolicy(mode);
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 16_384 });
   const cookieName = `licita_${mode}`;
   await app.register(cookie);
@@ -165,14 +166,14 @@ export async function buildApp(options: AppOptions) {
     const user = requireUser(request, reply); if (!user) return null;
     const proposal = store.proposal(resourceId(request.params.id));
     if (!proposal) { fail(request, reply, 404, 'Proposta não encontrada.'); return null; }
-    const allowed = edit ? canEditProposal(mode, user, proposal) : canReadProposal(mode, user, proposal);
+    const allowed = edit ? policy.canEdit(user, proposal) : policy.canRead(user, proposal);
     if (!allowed) { denied(request, reply, `proposta:${proposal.id}`); return null; }
     return proposal;
   }
   app.get<ResourceRoute>('/propostas/:id', async (request, reply) => {
     const proposal = authorizedProposal(request, reply, false); if (!proposal) return reply;
     store.audit(request.labSession!.user.email, 'proposta.ler', String(proposal.id), 'OK');
-    return html(reply, proposalView(ctx(request), proposal, canEditProposal(mode, request.labSession!.user, proposal)));
+    return html(reply, proposalView(ctx(request), proposal, policy.canEdit(request.labSession!.user, proposal)));
   });
   app.get<ResourceRoute>('/propostas/:id/editar', async (request, reply) => {
     const proposal = authorizedProposal(request, reply, true); if (!proposal) return reply;
